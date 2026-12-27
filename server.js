@@ -1,6 +1,5 @@
 import { loginQB} from "./qbittorrent/qb.js";
 import { log } from "./timelog.js";
-import { publishMessage } from "./queue/publishMessage.js";
 import{initDB} from "./db/db.js"
 import { triggerHomeAssistantWebhookWhenErrorOccurs } from "./homeassistant/homeAssistantWebhook.js";
 import { retry } from "./homeassistant/retryWrapper.js";
@@ -19,14 +18,6 @@ async function processTodayTag() {
 
 try {
   console.log('🥦🥦🥦🥦🥦🥦🥦🥦🥦');
-    await publishMessage({
-    message: '🥦🥦🥦🥦🥦🥦🥦🥦🥦'
-  });
-  
-  await publishMessage({
-    message: '🚀 TrackTv process started'
-  });
-  
 await initDB()
 await log();
 await loginQB();
@@ -43,26 +34,12 @@ await addTVSHowsToSonarr();
 await delay(1000,true);
 await clearOldTaggedTorrentItems();
   
-  await publishMessage({
-    message: 'TrackTv process completed Completed 🎉'
-  });
-  
-
-    await publishMessage({
-    message: '🥦🥦🥦🥦🥦🥦🥦🥦🥦'
-  });
-
-
-
 console.log('🥦🥦🥦🥦🥦🥦🥦🥦🥦');
   
     process.exit(0)
 } catch (error) {
   console.error('error in processtodattag',error);
   await delay(1000,true);
-    await publishMessage({
-    message:'error in torrent List TO traktv convertion'
-  });
       await retry(
   triggerHomeAssistantWebhookWhenErrorOccurs,
   { status: "error" },

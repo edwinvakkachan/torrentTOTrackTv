@@ -1,6 +1,5 @@
 import pool from "./db/pool.js";
 import axios from "axios";
-import { publishMessage } from "./queue/publishMessage.js";
 
 export async function addTVSHowsToSonarr() {
 
@@ -289,11 +288,6 @@ export async function addTVSHowsToSonarr() {
                 console.log(
                     `❌ No Sonarr lookup match for ${show.movie_or_show_name}`
                 );
-
-                await publishMessage({
-                    message:
-                        `No Sonarr lookup match for ${show.movie_or_show_name}`
-                });
 
                 continue;
             }

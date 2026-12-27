@@ -1,6 +1,4 @@
 
-import { publishMessage } from "./queue/publishMessage.js";
-
 export async function log(message='⌚') {
   const time = new Date().toLocaleString('en-IN', {
     timeZone: 'Asia/Kolkata',
@@ -8,8 +6,6 @@ export async function log(message='⌚') {
   });
 
 
-  await publishMessage({
-  message: `🕗 [${time}] ${message}`
-});
+  console.log(`🕗 [${time} IST] ${message}`);
 
 }
