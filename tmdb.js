@@ -4,6 +4,7 @@ dotenv.config();
 
 const TMDB_TOKEN = process.env.TMDB_READ_ACCESS_TOKEN;
 const TMDB_BASE_URL = "https://api.themoviedb.org/3";
+const TMDB_REQUEST_DELAY_MS = 2000;
 
 
 export async function searchTMDB({ title, year, mediaType }) {
@@ -25,8 +26,6 @@ export async function searchTMDB({ title, year, mediaType }) {
       Authorization: `Bearer ${TMDB_TOKEN}`
     }
   };
-
-  const MAX_RETRIES = 3;
 
   // -----------------------------------------
   // Normalize title
@@ -232,166 +231,57 @@ export async function searchTMDB({ title, year, mediaType }) {
   }
 
   // -----------------------------------------
-  // TMDb request / retry
+  // One request per workflow run. Failed and empty lookups are scheduled
+  // for a later run through last_metadata_check in PostgreSQL.
   // -----------------------------------------
-  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-    try {
-      await delay(1000, true);
+  await delay(TMDB_REQUEST_DELAY_MS, true);
 
-      console.log(
-        `🔎 TMDb searching: "${title}"`
-      );
+  console.log(`🔎 TMDb searching: "${title}"`);
+  console.log(`🌐 URL: ${url}`);
 
-      console.log(
-        `🌐 URL: ${url}`
-      );
+  try {
+    const response = await fetch(url, options);
+    console.log(`📡 TMDb response: ${response.status} ${response.statusText}`);
 
-      const response =
-        await fetch(url, options);
-
-      console.log(
-        `📡 TMDb response: ${response.status} ${response.statusText}`
-      );
-
-      const data =
-        await response.json();
-
-      console.log(
-        `📊 TMDb results for "${title}": ${
-          data.results?.length ?? 0
-        }`
-      );
-
-      if (!response.ok) {
-        console.error(
-          `TMDb HTTP error ${response.status} for "${title}":`,
-          data
-        );
-
-        // Retry server/rate-limit errors
-        if (
-          response.status === 429 ||
-          response.status >= 500
-        ) {
-          if (attempt < MAX_RETRIES) {
-            const waitTime = attempt * 3000;
-
-            console.log(
-              `Retrying "${title}" in ${
-                waitTime / 1000
-              } seconds...`
-            );
-
-            await delay(waitTime, true);
-            continue;
-          }
-        }
-
-        return null;
-      }
-
-      if (
-        !data.results ||
-        data.results.length === 0
-      ) {
-        console.log(
-          `No TMDb results found for "${title}".`
-        );
-
-        return null;
-      }
-
-      // -------------------------------------
-      // IMPORTANT:
-      // Do NOT use data.results[0]
-      // -------------------------------------
-      const best =
-        selectBestTMDBResult(
-          data.results
-        );
-
-      if (!best) {
-        return null;
-      }
-
-      console.log(
-        `✅ Selected TMDb result: ${
-          best.title || best.name
-        } (${getResultYear(best) || "unknown"})`
-      );
-
-      console.log(
-        `🆔 TMDb ID: ${best.id}`
-      );
-
-      return {
-        tmdbId: best.id,
-
-        title:
-          best.title ||
-          best.name,
-
-        originalTitle:
-          best.original_title ||
-          best.original_name,
-
-        overview:
-          best.overview,
-
-        poster:
-          best.poster_path
-            ? `https://image.tmdb.org/t/p/original${best.poster_path}`
-            : null,
-
-        releaseDate:
-          best.release_date ||
-          best.first_air_date ||
-          null,
-
-        originalLanguage:
-          best.original_language,
-
-        popularity:
-          best.popularity,
-
-        voteAverage:
-          best.vote_average,
-
-        voteCount:
-          best.vote_count,
-
-        genreIds:
-          best.genre_ids
-      };
-
-    } catch (err) {
-      console.error(
-        `TMDb request failed for "${title}" ` +
-        `(attempt ${attempt}/${MAX_RETRIES})`
-      );
-
-      console.error(err);
-
-      if (attempt < MAX_RETRIES) {
-        const waitTime = attempt * 3000;
-
-        console.log(
-          `Retrying "${title}" in ${
-            waitTime / 1000
-          } seconds...`
-        );
-
-        await delay(waitTime, true);
-      } else {
-        console.error(
-          `TMDb failed permanently for "${title}" ` +
-          `after ${MAX_RETRIES} attempts.`
-        );
-
-        return null;
-      }
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(`TMDb request failed with HTTP ${response.status}: ${JSON.stringify(data)}`);
     }
-  }
 
-  return null;
+    console.log(`📊 TMDb results for "${title}": ${data.results?.length ?? 0}`);
+
+    if (!data.results || data.results.length === 0) {
+      console.log(`No TMDb results found for "${title}". It will be retried after the database cooldown.`);
+      return null;
+    }
+
+    const best = selectBestTMDBResult(data.results);
+    if (!best) {
+      return null;
+    }
+
+    console.log(
+      `✅ Selected TMDb result: ${best.title || best.name} (${getResultYear(best) || "unknown"})`
+    );
+    console.log(`🆔 TMDb ID: ${best.id}`);
+
+    return {
+      tmdbId: best.id,
+      title: best.title || best.name,
+      originalTitle: best.original_title || best.original_name,
+      overview: best.overview,
+      poster: best.poster_path
+        ? `https://image.tmdb.org/t/p/original${best.poster_path}`
+        : null,
+      releaseDate: best.release_date || best.first_air_date || null,
+      originalLanguage: best.original_language,
+      popularity: best.popularity,
+      voteAverage: best.vote_average,
+      voteCount: best.vote_count,
+      genreIds: best.genre_ids
+    };
+  } catch (error) {
+    console.error(`TMDb lookup failed for "${title}"; PostgreSQL will schedule the retry.`, error.message);
+    throw error;
+  }
 }

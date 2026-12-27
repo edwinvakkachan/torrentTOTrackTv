@@ -1,6 +1,10 @@
 import pool from "../db/pool.js";
 import { searchTMDB } from "../tmdb.js";
-import { updateTaggedTorrentMetadata,markMetadataNotFound } from "../metadataUpdater.js";
+import {
+  updateTaggedTorrentMetadata,
+  markMetadataNotFound,
+  markMetadataCheckFailed,
+} from "../metadataUpdater.js";
 import { delay } from "../delay.js";
 
 export async function getPendingMovieOrShowNames() {
@@ -11,20 +15,29 @@ SELECT
     year,
     media_type
 FROM tagged_torrent_items
-WHERE metadata_status = 'pending'
-   OR metadata_status = 'not_found'
-
+WHERE metadata_status IN ('pending', 'not_found')
+  AND (last_metadata_check IS NULL OR last_metadata_check <= NOW() - INTERVAL '10 minutes')
 ORDER BY id
 LIMIT 100;
 `);
 
 for (const row of rows) {
    console.log(`searching ${row.movie_or_show_name}`)
-    const tmdb = await searchTMDB({
-    title: row.movie_or_show_name,
-    year: row.year,
-    mediaType: row.media_type
-});
+    let tmdb;
+    try {
+      tmdb = await searchTMDB({
+        title: row.movie_or_show_name,
+        year: row.year,
+        mediaType: row.media_type
+      });
+    } catch (error) {
+      await markMetadataCheckFailed(row.id);
+      console.error(
+        `TMDb unavailable for "${row.movie_or_show_name}"; leaving metadata status unchanged for a future retry:`,
+        error.message
+      );
+      continue;
+    }
 
 if (!tmdb) {
     await markMetadataNotFound(row.id);

@@ -203,18 +203,21 @@ export async function saveCurrentTaggedTorrents({
   dateTag = getCurrentDateTag(),
   requiredTags = REQUIRED_TAGS,
 } = {}) {
+  console.log(`Fetching qBittorrent torrents with tag "${dateTag}"...`);
   const torrents = await getTorrentsByTag(dateTag);
   const selectedTorrents = torrents.filter((torrent) => {
     const tags = parseTags(torrent.tags);
     return requiredTags.every((tag) => hasTag(tags, tag));
   });
 
+  console.log(`qBittorrent returned ${torrents.length} torrents; ${selectedTorrents.length} match the required tags.`);
+
+  let savedCount = 0;
+  const failedTorrents = [];
   for (const torrent of selectedTorrents) {
     const metadata = parseTorrentMetadata(torrent);
 
-
-    await pool.query(
-      `
+    const query = `
       INSERT INTO tagged_torrent_items (
         torrent_hash,
         torrent_name,
@@ -238,8 +241,8 @@ export async function saveCurrentTaggedTorrents({
         media_type = EXCLUDED.media_type,
         size_bytes = EXCLUDED.size_bytes,
         updated_at = NOW()
-      `,
-      [
+      `;
+    const values = [
         metadata.torrentHash,
         metadata.torrentName,
         metadata.movieOrShowName,
@@ -249,13 +252,41 @@ export async function saveCurrentTaggedTorrents({
         metadata.mediaType,
         dateTag,
         metadata.size,
-      ]
-    );
+      ];
+
+    let saved = false;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await pool.query(query, values);
+        saved = true;
+        savedCount++;
+        break;
+      } catch (error) {
+        console.error(
+          `Database save failed for torrent "${metadata.torrentName}" (attempt ${attempt}/3):`,
+          error.message
+        );
+
+        if (attempt < 3) {
+          await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+        }
+      }
+    }
+
+    if (!saved) {
+      failedTorrents.push(metadata.torrentName);
+    }
   }
 
   console.log(
-    `Saved ${selectedTorrents.length} torrents with tags: ${[dateTag, ...requiredTags].join(", ")}`
+    `Saved ${savedCount}/${selectedTorrents.length} torrents with tags: ${[dateTag, ...requiredTags].join(", ")}`
   );
+
+  if (failedTorrents.length > 0) {
+    throw new Error(
+      `Could not save ${failedTorrents.length} torrent(s) after 3 attempts: ${failedTorrents.join(", ")}`
+    );
+  }
 
   return selectedTorrents.map(parseTorrentMetadata);
 }

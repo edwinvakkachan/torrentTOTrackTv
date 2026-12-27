@@ -88,3 +88,16 @@ export async function markMetadataNotFound(id) {
         [id]
     );
 }
+
+export async function markMetadataCheckFailed(id) {
+    await pool.query(
+        `
+        UPDATE tagged_torrent_items
+        SET
+            last_metadata_check = NOW(),
+            updated_at = NOW()
+        WHERE id = $1
+        `,
+        [id]
+    );
+}
